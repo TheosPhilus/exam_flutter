@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
@@ -17,10 +20,11 @@ class Quote {
   Quote({required this.quote, required this.author});
 
   /// Creates a Quote instance from a JSON object.
-  // TODO: extract quote information from JSON data
+  ///
+  /// Expected format: `{"quote": "...", "author": "..."}`.
   factory Quote.fromJson(Map<String, dynamic> json) => Quote(
-        quote: "<Citation à extraire du JSON>",
-        author: "<Auteur à extraire du JSON>",
+        quote: json['quote'] as String,
+        author: json['author'] as String,
       );
 
   @override
@@ -173,15 +177,26 @@ class DatabaseHelper {
 class QuoteProvider {
   /// The base URL of the quotes API.
   static const String _baseUrl =
-      "http://quotes-api.westeurope.cloudapp.azure.com:8080";
+      "http://cloud.soldani.be:8080";
 
   /// Fetches a single quote from the API.
   ///
   /// Returns the first one in the list, or throws an Exception if none.
   static Future<Quote> fetchQuote() async {
-    // TODO: implement quote fetching from API
-    return Future.value(
-        Quote(quote: "Citation à récupérer", author: "Auteur à récupérer"));
+    // GET /quotes?n=1 : on ne demande qu'une seule citation
+    final uri = Uri.parse('$_baseUrl/quotes?n=1');
+    final response = await http.get(uri).timeout(const Duration(seconds: 10));
+
+    if (response.statusCode != 200) {
+      throw Exception('Erreur HTTP ${response.statusCode}');
+    }
+
+    // La réponse est une liste JSON : [{"quote": "...", "author": "..."}]
+    final quotes = jsonDecode(response.body) as List<dynamic>;
+    if (quotes.isEmpty) {
+      throw Exception('Aucune citation disponible');
+    }
+    return Quote.fromJson(quotes.first as Map<String, dynamic>);
   }
 }
 
@@ -309,8 +324,36 @@ class _TaskListScreenState extends State<TaskListScreen> {
           children: [
             Padding(
               padding: EdgeInsets.all(24.0),
-              // TODO: replace by content of `_quote` Future
-              child: Text("Citation et auteur à récupérer"),
+              // Citation récupérée via l'API au démarrage
+              child: FutureBuilder<Quote>(
+                future: _quote,
+                builder: (context, snapshot) {
+                  // Chargement en cours
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const CircularProgressIndicator();
+                  }
+                  // Échec de la requête (pas de réseau, serveur indisponible...)
+                  if (snapshot.hasError) {
+                    return Text(
+                      "Impossible de récupérer la citation.",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    );
+                  }
+                  // Citation centrée, auteur aligné à droite
+                  final quote = snapshot.data!;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(quote.quote, textAlign: TextAlign.center),
+                      Text("— ${quote.author}", textAlign: TextAlign.right),
+                    ],
+                  );
+                },
+              ),
             ),
             // TODO: make the list take all remaining space
             Container(
